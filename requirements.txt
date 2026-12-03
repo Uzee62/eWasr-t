@@ -6,6 +6,7 @@ numpy
 tqdm
 timm==0.6.5
 albumentations
+opencv-python-headless
 tensorboard
 blobconverter
 onnx

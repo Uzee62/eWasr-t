@@ -1,0 +1,5 @@
+image_dir: "/mnt/c/Users/LENOVO/Desktop/data/MaSTr1325 images and masks/images"
+mask_dir: "/mnt/c/Users/LENOVO/Desktop/data/MaSTr1325 images and masks/masks"
+image_hist_dir: "/mnt/c/Users/LENOVO/Desktop/data/Context frames/images_hist"
+image_hist_len: 5
+image_list: train_images_temporal.txt

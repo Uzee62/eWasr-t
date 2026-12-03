@@ -66,8 +66,11 @@ class WaSR(nn.Module):
 
         features = self.backbone(x['image'])
 
-        features['imu_mask'] = x['imu_mask'].float().unsqueeze(1)
-        features = (features['out'], features['aux'], features['skip2'], features['skip1'], features['imu_mask'])
+        if self.imu:
+            imu_mask = x['imu_mask'].float().unsqueeze(1)
+        else:
+            imu_mask = None
+        features = (features['out'], features['aux'], features['skip2'], features['skip1'], imu_mask)
         aux = features[1]
         x = self.decoder(*features)
 

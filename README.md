@@ -103,12 +103,30 @@ To run model inference using pretrained weights use the `predict.py` script. A s
 export CUDA_VISIBLE_DEVICES=0 # GPU to use
 python predict.py \
 --dataset_config configs/examples.yaml \
---model ewasr_resnet18_imu \
+--model ewasr_resnet18 \
 --weights path/to/model/weights.pth \
 --output_dir output/predictions
 ```
 
 Predictions will be stored as color-coded masks to the specified output directory.
+
+To run inference on a video and save an overlaid output video:
+
+```bash
+CUDA_VISIBLE_DEVICES=-1 python predict_video.py \
+  --video path/to/input.mp4 \
+  --weights pretrained/ewasr_resnet18.pth \
+  --output output/annotated.mp4 \
+  --size 512 384 \
+  --show-blobs \
+  --max_frames 90
+```
+
+This runs sequential eWaSR-T ResNet-18 inference. `--size WIDTH HEIGHT` sets the
+inference resolution while preserving the source video dimensions in the output.
+`--show-blobs` outlines connected obstacle regions. Omit `--max_frames` to process
+the entire video. The output contains the overlaid frames but no audio. Remove the
+`CUDA_VISIBLE_DEVICES=-1` prefix to use an available GPU.
 
 
 ## Citation
