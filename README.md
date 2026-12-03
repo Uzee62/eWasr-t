@@ -94,6 +94,132 @@ Logged metrics (loss, validation accuracy, validation IoU) can be inspected usin
 tensorboard --logdir output/logs/model_name
 ```
 
+## Temporal ResNet-18 with a WaSR-T-style decoder
+
+The temporal model adds a Temporal Context Module (TCM) to the ResNet-18
+backbone. This repository provides two temporal variants:
+
+| `--arch` | Decoder | Description |
+|---|---|---|
+| `ewasr_t` | eWaSR decoder | ResNet-18 + TCM + the existing eWaSR decoder (default). |
+| `wasrt_r18` | WaSR-T-style decoder | ResNet-18 + TCM + an ARM/FFM/ASPP decoder adapted to ResNet-18 feature sizes. |
+
+`wasrt_r18` is a separate model option; it does not replace the eWaSR decoder
+for the other architectures. The original WaSR-T uses a wider, dilated
+ResNet-101. This implementation adapts the decoder widths and upsamples the
+deep ResNet-18 feature before fusing it with the `skip2` feature. The eWaSR
+checkpoint initializes the ResNet backbone only; the WaSR-T-style decoder and
+TCM are initialized for this training run.
+
+The TCM aggregates the current deep feature with recent frame features.
+`--hist_len 5` uses five historical frames plus the current frame. Use
+`--tcm_mode concat` for WaSR-T-style concatenation. `residual` is an alternative
+mode in this repository, not the original WaSR-T aggregation.
+
+Temporal context gives the model evidence from neighboring frames, which may
+make predictions more stable and reduce frame-to-frame flicker. This is an
+intended benefit, not a guarantee; compare validation metrics and predictions
+with the eWaSR-decoder variant.
+
+### Step-by-step training
+
+1. **Prepare the temporal dataset.** In addition to images, masks, and an image
+   list, provide an `image_hist_dir` containing the ordered context images for
+   each training frame. The temporal dataset looks for files named
+   `<frame_name>_0.jpg`, `<frame_name>_1.jpg`, and so on. Configure both training
+   and validation YAML files with the required paths and `image_hist_len`.
+   Keep `image_hist_len` equal to `--hist_len`. For example:
+
+   ```yaml
+   image_dir: /path/to/images
+   mask_dir: /path/to/masks
+   image_hist_dir: /path/to/images_hist
+   image_hist_len: 5
+   image_list: train_images.txt
+   ```
+
+   The provided temporal examples are
+   [`configs/mastr1325_train_t.yaml`](configs/mastr1325_train_t.yaml) and
+   [`configs/mastr1325_val_t.yaml`](configs/mastr1325_val_t.yaml); edit their
+   paths for your environment.
+
+2. **Install dependencies** as described in [Setup](#setup), and make sure
+   PyTorch Lightning is available in the active Python environment.
+
+3. **Download/check the initialization weights.** The official
+   `ewasr_resnet18.pth` release asset can initialize the ResNet backbone:
+
+   ```bash
+   mkdir -p pretrained
+   wget -O pretrained/ewasr_resnet18.pth \
+     https://github.com/tersekmatija/eWaSR/releases/download/0.1.0/ewasr_resnet18.pth
+   ```
+
+   The official asset is 241,331,095 bytes. If a download or copy is interrupted,
+   replace it before training. Only the matching backbone tensors are loaded
+   into `wasrt_r18`; the eWaSR decoder weights are not used.
+
+4. **Start training.** Update the config paths below to your train/validation
+   YAML files. In Colab, mount Google Drive and set `OUT` in a notebook cell
+   before running the training cell:
+
+   ```python
+   %env OUT=/content/drive/MyDrive/ewasr_t_out
+   !python train_t.py \
+     --train_config configs/mastr1325_train_t.yaml \
+     --val_config configs/mastr1325_val_t.yaml \
+     --arch wasrt_r18 \
+     --tcm_mode concat \
+     --model_name abl_wasrt \
+     --output_dir "$OUT" \
+     --batch_size 4 \
+     --epochs 50 \
+     --workers 2 \
+     --hist_len 5 \
+     --backbone_grad_steps 2 \
+     --init_weights pretrained/ewasr_resnet18.pth
+   ```
+
+   The provided YAML examples contain machine-specific paths, so edit them for
+   Colab before running. Use a GPU runtime for practical training speed and
+   check the startup logs to confirm a GPU is available; CPU training can be
+   substantially slower.
+
+5. **Find the results.** Lightning logs and checkpoints are written below
+   `$OUT/logs/abl_wasrt/`. At the end of training, `ModelExporter` writes
+   `weights.pth` in the run's version directory. Validation IoU and loss are
+   logged during training and can be viewed with TensorBoard:
+
+   ```bash
+   tensorboard --logdir "$OUT/logs/abl_wasrt"
+   ```
+
+### Run the trained temporal model on frames
+
+The current [`predict_video.py`](predict_video.py) accepts a folder of ordered
+JPG frames (not an MP4 file). It carries TCM state sequentially through the
+frames and writes overlaid PNGs:
+
+```bash
+python predict_video.py \
+  --image_dir path/to/ordered_jpg_frames \
+  --weights "$OUT/logs/abl_wasrt/version_0/weights.pth" \
+  --output_dir output/wasrt_predictions \
+  --arch wasrt_r18 \
+  --mode concat \
+  --hist_len 5 \
+  --max_frames 1000
+```
+
+Use the same architecture, TCM mode, and history length as training. Replace
+`version_0` with the run's actual Lightning version directory if needed. To
+test an MP4 with this `wasrt_r18` model, first extract its frames to an ordered
+JPG folder; the separate `predict_video1.py` MP4 helper currently constructs
+the `ewasr_t` architecture, not `wasrt_r18`.
+
+For a fuller description of the decoder wiring and temporal module, see
+[`WASRT_RESNET18_INTEGRATION.md`](WASRT_RESNET18_INTEGRATION.md).
+
 ## Model inference
 
 To run model inference using pretrained weights use the `predict.py` script. A sample dataset config file (`configs/examples.yaml`) is provided to run examples from the `examples` directory.
@@ -102,6 +228,7 @@ To run model inference using pretrained weights use the `predict.py` script. A s
 # export CUDA_VISIBLE_DEVICES=-1 # CPU only
 export CUDA_VISIBLE_DEVICES=0 # GPU to use
 python predict.py \
+--dataset mastr \
 --dataset_config configs/examples.yaml \
 --model ewasr_resnet18 \
 --weights path/to/model/weights.pth \
@@ -110,10 +237,10 @@ python predict.py \
 
 Predictions will be stored as color-coded masks to the specified output directory.
 
-To run inference on a video and save an overlaid output video:
+For direct MP4 inference with the existing eWaSR-T model, use `predict_video1.py`:
 
 ```bash
-CUDA_VISIBLE_DEVICES=-1 python predict_video.py \
+CUDA_VISIBLE_DEVICES=-1 python predict_video1.py \
   --video path/to/input.mp4 \
   --weights pretrained/ewasr_resnet18.pth \
   --output output/annotated.mp4 \
@@ -122,11 +249,13 @@ CUDA_VISIBLE_DEVICES=-1 python predict_video.py \
   --max_frames 90
 ```
 
-This runs sequential eWaSR-T ResNet-18 inference. `--size WIDTH HEIGHT` sets the
-inference resolution while preserving the source video dimensions in the output.
-`--show-blobs` outlines connected obstacle regions. Omit `--max_frames` to process
-the entire video. The output contains the overlaid frames but no audio. Remove the
-`CUDA_VISIBLE_DEVICES=-1` prefix to use an available GPU.
+This video helper uses the `ewasr_t` architecture. It does not load the
+`wasrt_r18` decoder; use the ordered-frame workflow above for that model.
+`--size WIDTH HEIGHT` sets the inference resolution while preserving the source
+video dimensions in the output. `--show-blobs` outlines connected obstacle
+regions. Omit `--max_frames` to process the entire video. The output contains
+overlaid frames but no audio. Remove the `CUDA_VISIBLE_DEVICES=-1` prefix to use
+an available GPU.
 
 
 ## Citation

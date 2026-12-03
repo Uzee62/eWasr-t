@@ -1,9 +1,10 @@
 """Fine-tune eWaSR-T (ResNet-18 + Temporal Context Module).
 Put in the eWaSR repo root. Needs the datasets_t/ folder (frame-history dataset, copied from WaSR-T) next to it.
 
-Example (starts from released eWaSR weights, TCM zero-init 'residual' mode):
+Example (WaSR-T-style decoder, initialized from released eWaSR backbone weights):
   python train_t.py --train_config /data/mastr1325_train_t.yaml --val_config /data/mastr1325_val_t.yaml \
-     --model_name ewasr_t --init_weights pretrained/ewasr_resnet18.pth \
+     --arch wasrt_r18 --tcm_mode concat --model_name wasrt_r18 \
+     --init_weights pretrained/ewasr_resnet18.pth \
      --batch_size 4 --epochs 30 --hist_len 5 --backbone_grad_steps 2
 """
 import argparse, os
@@ -19,7 +20,7 @@ from datasets_t.transforms import get_augmentation_transform, PytorchHubNormaliz
 
 from wasr.train import LitModel
 from wasr.utils import ModelExporter
-from wasr.temporal import ewasr_t_resnet18
+from wasr.temporal import ewasr_t_resnet18, wasrt_r18
 
 
 def get_args():
@@ -36,6 +37,8 @@ def get_args():
     p.add_argument("--hist_len", type=int, default=5)
     p.add_argument("--backbone_grad_steps", type=int, default=2,
                    help="1 = gradients only through the target frame (least memory).")
+    p.add_argument("--arch", default="ewasr_t", choices=["ewasr_t", "wasrt_r18"],
+                   help="ewasr_t uses the eWaSR decoder; wasrt_r18 uses the WaSR-T-style decoder.")
     p.add_argument("--tcm_mode", default="residual", choices=["residual", "concat"])
     p.add_argument("--init_weights", default=None, help="Released eWaSR (no-IMU) weights to start from.")
     p.add_argument("--resume_from", default=None)
@@ -62,10 +65,19 @@ def main():
         val_ds = MaSTrHist(args.val_config, normalize_t=norm, include_original=True)
         val_dl = DataLoader(val_ds, batch_size=args.batch_size, num_workers=args.workers)
 
-    model = ewasr_t_resnet18(num_classes=args.num_classes, hist_len=args.hist_len, mode=args.tcm_mode,
-                             pretrained_backbone=args.init_weights is None,
-                             ewasr_weights=args.init_weights, mixer=args.mixer, enricher=args.enricher,
-                             backbone_grad_steps=args.backbone_grad_steps)
+    if args.arch == "ewasr_t":
+        model = ewasr_t_resnet18(
+            num_classes=args.num_classes, hist_len=args.hist_len, mode=args.tcm_mode,
+            pretrained_backbone=args.init_weights is None,
+            ewasr_weights=args.init_weights, mixer=args.mixer, enricher=args.enricher,
+            backbone_grad_steps=args.backbone_grad_steps,
+        )
+    else:
+        model = wasrt_r18(
+            num_classes=args.num_classes, hist_len=args.hist_len, mode=args.tcm_mode,
+            pretrained_backbone=args.init_weights is None, init_weights=args.init_weights,
+            backbone_grad_steps=args.backbone_grad_steps,
+        )
     model = LitModel(model, args.num_classes, args)
 
     logger = pl_loggers.TensorBoardLogger(os.path.join(args.output_dir, "logs"), args.model_name)
